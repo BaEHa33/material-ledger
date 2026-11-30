@@ -3952,6 +3952,15 @@ function saveNow(){
   try{localStorage.setItem(LS_KEY,JSON.stringify(S));}catch(e){}
   try{stashPending();}catch(e){}
 }
+/* 只写本机缓存（LS_KEY），不碰「没传上去的改动」草稿。
+   给「待核对批次」这类临时状态做持久化用：导入、放弃、应用之后必须当场落盘，
+   不然手机上切个应用回来重载，load() 又把旧批次从缓存里套回来。
+   不走 stashPending 是因为这几个动作本身不一定有没传的改动，
+   凭空写一份草稿会让这台设备下次拉数据时被当成「有未传改动」，连共用设置都不跟着更新 */
+function saveCache(){
+  if(__saveTimer){clearTimeout(__saveTimer);__saveTimer=null;}
+  try{localStorage.setItem(LS_KEY,JSON.stringify(S));}catch(e){}
+}
 function getPending(){try{return JSON.parse(localStorage.getItem(PEND_KEY)||'null');}catch(e){return null;}}
 /* 变动记录里明明写着「0.08 → 0.1」，台账里却还是 0.08：那次改动当时只把记录传上去、台账本身没传成，
    人看着就是「我改了怎么没进待入库」。打开页面时拿最近两小时的改数记录跟台账对一遍，
@@ -5684,7 +5693,7 @@ function commitImport(){
     /* 批次状态要当场落进本机缓存：github 模式下 save() 只排一次 1.5 秒后的上传，
        不会写 LS_KEY；而开机时 load() 是拿 LS_KEY 恢复「待核对批次」的。
        只清内存不清缓存，手机上切个应用回来重载，刚清掉的批次又从缓存里复活 */
-    try{saveNow();}catch(e){}
+    try{saveCache();}catch(e){}
     save();go('ledger');toast('已建档 '+S.items.length+' 条物料');
     return;
   }
@@ -5696,13 +5705,15 @@ function commitImport(){
   /* 上一批还没点「应用」就又导了一批：老批次会被这批顶掉，不吭声的话人以为两批都在，
      实际上前一批的差异悄悄没了（14 个人共用，谁先导谁后导根本说不清） */
   const prevP=S.pending;
-  S.pending={rows:list,qEmpty,at:today(),by:S.settings.userName||'',skipped,dup,noLoc:P.map.loc<0,
+  /* neg/oddCol 也存进批次：导入页现在提交完就复位（提示条会清掉），
+     这两类警告要跟到差异页去说，不然负数、格数对不上就没人提醒了 */
+  S.pending={rows:list,qEmpty,neg,oddCol:(P.oddCol||0),at:today(),by:S.settings.userName||'',skipped,dup,noLoc:P.map.loc<0,
     replaced:(prevP?{at:prevP.at||'',by:prevP.by||'',n:(prevP.rows||[]).length}:null)};
   /* 导入页复位：粘贴框、列对应、预览都清掉，这一批已经在差异页上了 */
   resetImportUI();
   /* 刚导进来的这批当场写进本机缓存：等下要是刷新（手机切应用回来就会重载），
      批次还在，勾选和「只导了一部分」也跟着回来，不用重导一遍 */
-  try{saveNow();}catch(e){}
+  try{saveCache();}catch(e){}
   save();renderTabs();go('diff');toast(msg+'，请看差异');
 }
 
@@ -5924,7 +5935,10 @@ function renderDiff(){
     (meta.skipped?'（跳过表头/合计等非物料 '+meta.skipped+' 行）':'')+
     (meta.dup?'（重复编码 '+meta.dup+' 条已合并）':'')+
     (meta.qEmpty?'<div class="warn" style="margin-top:6px">这批里有 <b>'+meta.qEmpty+'</b> 条<b>数量那格是空的</b>（SAP 里几乎不会空着，多半是粘贴少了一格）。应用后会按 0 记，等于把这条料的库存清掉——先回头看那几行对不对。</div>':'')+
-    '。<b>下面只列有变化的，其余一样。</b>'+
+    (meta.neg?'<div class="warn" style="margin-top:6px">这批里有 <b>'+meta.neg+'</b> 条<b>数量是负数</b>（SAP 里多半是冲销或错账）。点「应用」会照原样记成负库存，先核对这几行再动。</div>':'')+
+    (meta.oddCol?'<div class="warn" style="margin-top:6px">这批里有 <b>'+meta.oddCol+'</b> 行<b>格数和表头对不上</b>（多半是少粘或多了几格），那几行的数量可能是空的、应用后记成 0，先核对。</div>':'')+
+    /* 上面这几条警告是块级的，后面再跟个句号就成了孤零零一个「。」 */
+    ((meta.qEmpty||meta.neg||meta.oddCol)?'':'。')+'<b>下面只列有变化的，其余一样。</b>'+
     /* 上一批没应用就被这批顶掉了。以前一个字都不提，人以为两批都还在等着处理 */
     /* replaced 正常是 {at,by,n} 或 null；万一传成数组，[].at 是 Array.prototype.at 那个函数，
        会打印成「上一批 (function at(){[native code]}) 导入的，undefined 条」这种鬼话 */
@@ -6091,7 +6105,7 @@ function renderDiff(){
        本机缓存 LS_KEY 里还压着这批的行；而开机 load() 正是从 LS_KEY 恢复批次的，
        所以点了放弃、切个应用回来重载，老批次又原样出现，看上去像按钮没生效。
        这里当场把缓存和草稿都写干净，再走正常保存 */
-    try{saveNow();}catch(e){}
+    try{saveCache();}catch(e){}
     save();renderTabs();go('import');
   };
   document.getElementById('btnExportDiff').onclick=()=>{
@@ -6317,8 +6331,6 @@ function applyDiff(d,keys,wipeGone){
   /* 记导入的人，不记点应用的人：这两个可能是不同的人，时间戳是导入那一刻的 */
   const __pBy=(S.pending&&S.pending.by)||S.settings.userName||'';
   S.pending=null;
-  /* 同「放弃本批次」：清批次必须当场写本机缓存，否则刷一下老批次又从 LS_KEY 里冒出来 */
-  try{saveNow();}catch(e){}
   diffPartMode=false;   /* 这一批处理完了，下一批默认按「导的就是全部库存」 */
   S.stockAt=__pAt;S.stockBy=__pBy;
   /* 换库位 = 老库位那条进了 gone、新库位那条进了 add，S.items 里已经只剩新的，
@@ -6348,6 +6360,9 @@ function applyDiff(d,keys,wipeGone){
       }
     }
   }catch(e){}
+  /* 清批次这一刻必须当场写本机缓存（放在 stockAt 和日志都写完之后，缓存里才是应用后的完整样子），
+     否则刷一下、或手机切个应用回来重载，老批次又从 LS_KEY 里冒出来 */
+  try{saveCache();}catch(e){}
   save();renderTabs();go('ledger');
   /* 「台账已与本次导入一致」这句只在真的全处理完时才对。用户勾掉几条再点应用，
      那几条这次没动，可批次已经作废、勾选也没了，不说一句他根本不知道自己漏了 */
