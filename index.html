@@ -4845,9 +4845,25 @@ function adjRowsHtml(){
   /* 已结案的单子也得列出来：点错「结案」以后没有入口就退不回来，只能去改数量绕一圈。
      平时折起来，不占待对账区的地方 */
   const clist=S.items.filter(i=>i.adj&&i.adj.closed&&!S.deleted[kOf(i)]).sort((a,b)=>String(b.adj.closed||'').localeCompare(String(a.adj.closed||'')));
+  /* 已结案这块手机上原来是 660px 的横滑表：390 的屏幕里编码被截成「730…」、
+     「结案日/当时的SAP数」那列竖着排、最要紧的「撤销结案」按钮直接裁在屏幕外，
+     得横滑才够得着——用户找撤回就是找不着。窄屏改成和上面待对账一样的卡片 */
+  const clCard=adjCardMode();
   const clBox=clist.length?('<details class="adjcbox"'+(adjcOpen?' open':'')+'><summary>已结案 <b>'+clist.length+'</b> 条'+
     '<span class="tiny">　点开可以退回手改未对上（待入库 / 待对账）</span></summary>'+
-    '<div class="tbwrap"><table class="adjc" style="min-width:660px">'+
+    (clCard?('<div id="adjC">'+clist.map(it=>'<div class="acard">'+
+        '<div class="ac-h"><span class="ac-code">'+codeHl(it.code)+'</span><span class="chip">已结案</span></div>'+
+        '<div class="ac-n">'+esc(it.name||'—')+'</div>'+
+        '<div class="ac-sub"><span class="ac-loc">库位 '+esc(it.loc||'—')+'</span></div>'+
+        '<div class="ac-grid">'+
+          '<div class="ac-cell"><div class="ac-k">台账数</div><div class="ac-v">'+fmt(it.qty)+'</div></div>'+
+          '<div class="ac-cell"><div class="ac-k">结案日</div><div class="ac-v" style="font-size:13px">'+esc(String(it.adj.closed||'—'))+'</div></div>'+
+          '<div class="ac-cell"><div class="ac-k">当时的SAP数</div><div class="ac-v">'+(it.adj.sap==null?'没记到':fmt(it.adj.sap))+'</div></div>'+
+        '</div>'+
+        (it.adj.n?'<div class="ac-note">备注：'+esc(it.adj.n)+'</div>':'')+
+        '<div class="ac-btns"><button class="btn" data-adjundo="'+esc(kOf(it))+'">撤销结案</button></div>'+
+      '</div>').join('')+'</div>')
+    :('<div class="tbwrap"><table class="adjc" style="min-width:660px">'+
     '<colgroup><col style="width:16%"><col style="width:26%"><col style="width:14%"><col style="width:12%"><col style="width:16%"><col style="width:16%"></colgroup>'+
     '<thead><tr><th>物料编码</th><th>物料描述</th><th>库位</th><th class="num">台账数</th><th>结案日 / 当时的SAP数</th><th>操作</th></tr></thead>'+
     '<tbody>'+clist.map(it=>'<tr><td class="tiny">'+codeHl(it.code)+'</td>'+
@@ -4857,7 +4873,7 @@ function adjRowsHtml(){
       '<td class="num">'+fmt(it.qty)+'</td>'+
       '<td class="tiny">'+esc(String(it.adj.closed||'—'))+'<div class="tiny">SAP '+(it.adj.sap==null?'没记到':fmt(it.adj.sap))+'</div></td>'+
       '<td><button class="btn sm" data-adjundo="'+esc(kOf(it))+'">撤销结案</button></td></tr>').join('')+
-    '</tbody></table></div></details>'):'';
+    '</tbody></table></div>'))+'</details>'):'';
   if(!list.length){
     /* 没有手改记录时不能整块消失：人要能随时看到「待入库」「待对账」这两块在哪儿、
        现在各挂了几条。不看也能明白这两块是干嘛的 */
