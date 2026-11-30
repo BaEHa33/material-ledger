@@ -5648,6 +5648,20 @@ function buildRows(){
   }
   return {list,skipped,dup,ign,neg,qEmpty};
 }
+/* 确认导入后把导入页恢复成刚打开的样子：粘贴框清空、列对应和预览收起、文件名复位。
+   这一批已经交给差异页了，导入页还挂着上一批的原文，人下次进来会以为没导过，
+   或者把同一批又粘一遍（第二遍全是「完全一致」，白等一次上传） */
+function resetImportUI(){
+  try{
+    const ta=document.getElementById('pasteArea');if(ta)ta.value='';
+    const mb=document.getElementById('mapBox');if(mb)mb.classList.add('hide');
+    const ph=document.getElementById('parseHint');if(ph)ph.textContent='';
+    const ch=document.getElementById('commitHint');if(ch)ch.textContent='';
+    const fn=document.getElementById('fileInName');if(fn)fn.textContent='还没选文件 · 表头自动识别';
+    const fi=document.getElementById('fileIn');if(fi)fi.value='';
+    P={header:[],rows:[],map:{}};
+  }catch(e){}
+}
 function commitImport(){
   const {list,skipped,dup,ign,neg,qEmpty}=buildRows();
   if(!list.length){toast(ign?'这 '+ign+' 条都是你删过的，已按规则跳过':'没解析出有效物料编码，检查列对应关系');return;}
@@ -5665,7 +5679,13 @@ function commitImport(){
     if(S.deleted)list.forEach(x=>{delete S.deleted[String(x.code)];delete S.deleted[kOf(x)];});
     S.logs.unshift({t:today(),code:'—',name:'初始建档 '+S.items.length+' 条',from:0,to:0,by:S.settings.userName||'未填',type:'init'});
     S.items.sort((a,b)=>String(a.code).localeCompare(String(b.code)));
-    cardSel=null;S.pending=null;S.stockAt=today();S.stockBy=S.settings.userName||'';save();go('ledger');toast('已建档 '+S.items.length+' 条物料');
+    cardSel=null;S.pending=null;S.stockAt=today();S.stockBy=S.settings.userName||'';
+    resetImportUI();
+    /* 批次状态要当场落进本机缓存：github 模式下 save() 只排一次 1.5 秒后的上传，
+       不会写 LS_KEY；而开机时 load() 是拿 LS_KEY 恢复「待核对批次」的。
+       只清内存不清缓存，手机上切个应用回来重载，刚清掉的批次又从缓存里复活 */
+    try{saveNow();}catch(e){}
+    save();go('ledger');toast('已建档 '+S.items.length+' 条物料');
     return;
   }
   /* noLoc：这次没选「库位」列。要记下来，差异页好提醒一句：
@@ -5678,6 +5698,11 @@ function commitImport(){
   const prevP=S.pending;
   S.pending={rows:list,qEmpty,at:today(),by:S.settings.userName||'',skipped,dup,noLoc:P.map.loc<0,
     replaced:(prevP?{at:prevP.at||'',by:prevP.by||'',n:(prevP.rows||[]).length}:null)};
+  /* 导入页复位：粘贴框、列对应、预览都清掉，这一批已经在差异页上了 */
+  resetImportUI();
+  /* 刚导进来的这批当场写进本机缓存：等下要是刷新（手机切应用回来就会重载），
+     批次还在，勾选和「只导了一部分」也跟着回来，不用重导一遍 */
+  try{saveNow();}catch(e){}
   save();renderTabs();go('diff');toast(msg+'，请看差异');
 }
 
@@ -6061,7 +6086,13 @@ function renderDiff(){
     /* 只说「台账不会变」会让人以为手改记录一起丢了：那批待入库/待对账是独立的，
        放弃批次不动它们，得写一句，不然没人敢点 */
     if(!confirm('放弃这一批导入？\n\n台账数量一条都不会变。\n已经手改的那几条（待入库 / 待对账）照旧保留，不受影响，只是这批没有 SAP 数拿来比了。'))return;
-    S.pending=null;save();renderTabs();go('import');
+    S.pending=null;
+    /* 关键：放弃只清内存不够。github 模式下 save() 只是排一个 1.5 秒后的上传，
+       本机缓存 LS_KEY 里还压着这批的行；而开机 load() 正是从 LS_KEY 恢复批次的，
+       所以点了放弃、切个应用回来重载，老批次又原样出现，看上去像按钮没生效。
+       这里当场把缓存和草稿都写干净，再走正常保存 */
+    try{saveNow();}catch(e){}
+    save();renderTabs();go('import');
   };
   document.getElementById('btnExportDiff').onclick=()=>{
     const rows=[['类型','物料编码','库位','物料描述','台账库存','新导入库存','差异']];
@@ -6286,6 +6317,8 @@ function applyDiff(d,keys,wipeGone){
   /* 记导入的人，不记点应用的人：这两个可能是不同的人，时间戳是导入那一刻的 */
   const __pBy=(S.pending&&S.pending.by)||S.settings.userName||'';
   S.pending=null;
+  /* 同「放弃本批次」：清批次必须当场写本机缓存，否则刷一下老批次又从 LS_KEY 里冒出来 */
+  try{saveNow();}catch(e){}
   diffPartMode=false;   /* 这一批处理完了，下一批默认按「导的就是全部库存」 */
   S.stockAt=__pAt;S.stockBy=__pBy;
   /* 换库位 = 老库位那条进了 gone、新库位那条进了 add，S.items 里已经只剩新的，
