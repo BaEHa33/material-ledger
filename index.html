@@ -4819,6 +4819,27 @@ let adjcOpen=false;
    390 的屏幕只露得到前四列，「待入库 / 待对账」和按钮正好被裁在屏幕外，
    横滑过去才看得见——等于没标。桌面仍是表，卡片一行都不渲染，老的表测试不受影响 */
 function adjCardMode(){try{return !!window.matchMedia&&window.matchMedia('(max-width:599px)').matches}catch(e){return false}}
+/* 把本批 SAP 基准里「还挂着待入库/待对账」的那几条挑出来留一份。
+   差异页一点「应用」（或者点放弃）S.pending 就没了，待入库/待对账再想「用SAP数」
+   就找不到基准，按钮直接消失、只剩「结案」，这几条手改数等于没法处理。
+   只留相关编码的那几行，几十条的量，存本机缓存跟着台账走 */
+function rememberSapBase(){
+  try{
+    const rows=(S.pending&&S.pending.rows)||null;
+    if(!rows||!rows.length)return;
+    const keys={},codes={};
+    S.items.forEach(i=>{
+      if(i.adj&&i.adj.t&&!i.adj.closed&&!S.deleted[kOf(i)]){keys[kOf(i)]=1;codes[String(i.code)]=1;}
+    });
+    if(!Object.keys(codes).length){S.sapBase=null;return;}   /* 没有手改没对上的，不用留 */
+    const keep=[];
+    rows.forEach(r=>{
+      if(keys[kOf(r)]||codes[String(r.code)])keep.push({code:r.code,loc:(r.loc==null?null:r.loc),qty:(r.qty==null?null:Number(r.qty))});
+    });
+    /* 一条都没对上（这批里压根没有那几条）就别留空壳，免得页面以为是「有基准」 */
+    S.sapBase=keep.length?{at:(S.pending.at||today()),by:(S.pending.by||''),rows:keep,n:rows.length}:null;
+  }catch(e){}
+}
 function adjRowsHtml(){
   const list=S.items.filter(i=>i.adj&&i.adj.t&&!i.adj.closed&&!S.deleted[kOf(i)]);
   /* 已结案的单子也得列出来：点错「结案」以后没有入口就退不回来，只能去改数量绕一圈。
@@ -4848,7 +4869,12 @@ function adjRowsHtml(){
     const ha=adjHours(a),hb=adjHours(b);
     if(ha===null)return 1;if(hb===null)return -1;return hb-ha;   /* 挂得久的排前面 */
   });
-  const pr=S.pending?S.pending.rows:null;
+  /* 批次还在就用这批的清单；批次已经应用（或放弃）掉了，就接着用上次导入留下的那几行基准
+     （rememberSapBase 存的），不然「用SAP数」按钮直接没了，这几条手改数没法处理 */
+  const prLive=S.pending?S.pending.rows:null;
+  const prOld=(!prLive&&S.sapBase&&S.sapBase.rows&&S.sapBase.rows.length)?S.sapBase.rows:null;
+  const pr=prLive||prOld;
+  const prStale=!prLive&&!!prOld;   /* 基准是上次导入那批的，不是眼下这个批次 */
   /* 没有导入批次时拿不到「SAP 里有没有这条」，但方向是手改那一刻就记下的，
      所以照样能分出待入库 / 待对账，不用等导入 */
   const dirInN=list.filter(i=>i.adj&&i.adj.dir==='in').length;
@@ -4950,6 +4976,7 @@ function adjRowsHtml(){
     '）<br>'+
     /* 没导入批次时也按方向分成两区点出来：方向是手改那一刻就记下的，不用等 SAP 清单 */
     ((!pr&&list.length)?('<span class="muted">「待入库」<b>'+dirInN+'</b> 条（加了库存，等入库单）· 「待对账」<b>'+dirOutN+'</b> 条（减了库存，等出库单/报废单）</span><br>'):'')+
+    (prStale?('<span class="muted">SAP 数取的是上次导入（'+esc(String((S.sapBase&&S.sapBase.at)||'').slice(0,16))+'）那批的，这批差异已经处理完了；要拿最新的数，回「导入库存」再导一次。</span><br>'):'')+
     '<span class="muted">点「应用」<b>不会</b>覆盖它们；SAP 数一对上就自己消。'+
     '「待入库」和「待对账」按同一套 24 小时提醒，超时红框。'+
     '对不上是真损耗 →「结案」；是自己改错了 →「用SAP数」。</span></div>'+
@@ -4988,6 +5015,12 @@ function syncAllChkLabel(){
 document.addEventListener('change',e=>{
   try{if(e.target&&e.target.classList&&e.target.classList.contains('dchk'))syncAllChkLabel();}catch(_){}
 });
+/* 取这条物料的「SAP 数」：批次还在用批次的清单，批次处理完了用上次留下的基准 */
+function sapRowOf(kk){
+  const src=S.pending?S.pending.rows:((S.sapBase&&S.sapBase.rows)||null);
+  if(!src)return null;
+  return src.find(x=>kOf(x)===kk)||null;
+}
 function bindAdjBtns(){
   document.querySelectorAll('#diffArea [data-adjok]').forEach(b=>{
     b.onclick=()=>{
@@ -4995,8 +5028,8 @@ function bindAdjBtns(){
       const kk=b.dataset.adjok;
       const it=S.items.find(i=>kOf(i)===kk);if(!it)return;
       if(!it.adj||it.adj.closed){toast('这条已经不在手改未对上那块了，切一下别的标签页再回来看看',4000);renderDiff();return;}
-      const r=(S.pending?S.pending.rows:[]).find(x=>kOf(x)===kk);
-      if(!r||r.qty==null){toast('这一批导入里没有这条物料，拿不到 SAP 的数');return;}
+      const r=sapRowOf(kk);
+      if(!r||r.qty==null){toast('这批导入里没有这条物料，拿不到 SAP 的数；要按 SAP 的数来，回「导入库存」再导一次');return;}
       const old=Number(it.qty)||0,nv=Number(r.qty)||0;
       if(!confirm('把这条改回 SAP 的数？\n\n'+it.code+'  '+(it.name||'')+'\n你改的 '+fmt(old)+'  →  SAP 的 '+fmt(nv)+'\n\n改完这条就不再挂在「'+(it.adj&&it.adj.dir==='in'?'待入库':'待对账')+'」里。'))return;
       const ts=countStamp();
@@ -5019,7 +5052,7 @@ function bindAdjBtns(){
       if(!it.adj||it.adj.closed){toast('这条已经不在手改未对上那块了，切一下别的标签页再回来看看',4000);renderDiff();return;}
       /* 结案要记下「结案当时的 SAP 数」当基准，没这一批就拿不到，只能等下次导入重比，
          这种情况得在确认框里说清楚，不然人以为结完就万事大吉 */
-      const r=(S.pending?S.pending.rows:[]).find(x=>kOf(x)===kk);
+      const r=sapRowOf(kk);
       const hasSap=!!(r&&r.qty!=null);
       if(!confirm('结案：确认这条跟 SAP 的差是真实的（比如损耗、蒸发），不再等对方出单？\n\n'+it.code+'  '+(it.name||'')+'\n当前台账 '+fmt(it.qty)+'\n\n结案后台账就按这个数认下来，不再提醒，以后同步也不会拿 SAP 的数冲它；\n等 SAP 那边的数真的变了，这条才会重新拉出来比。'+(hasSap?'':'\n\n（这一批里没有这条的 SAP 数，这次结不了基，下次导入还得再比一次）')))return;
       const q=Number(it.qty)||0;
@@ -5705,6 +5738,7 @@ function commitImport(){
   /* 上一批还没点「应用」就又导了一批：老批次会被这批顶掉，不吭声的话人以为两批都在，
      实际上前一批的差异悄悄没了（14 个人共用，谁先导谁后导根本说不清） */
   const prevP=S.pending;
+  S.sapBase=null;   /* 新批次本身就是最新的 SAP 基准，上一批留的那份作废 */
   /* neg/oddCol 也存进批次：导入页现在提交完就复位（提示条会清掉），
      这两类警告要跟到差异页去说，不然负数、格数对不上就没人提醒了 */
   S.pending={rows:list,qEmpty,neg,oddCol:(P.oddCol||0),at:today(),by:S.settings.userName||'',skipped,dup,noLoc:P.map.loc<0,
@@ -6099,7 +6133,9 @@ function renderDiff(){
   document.getElementById('btnDiscard').onclick=()=>{
     /* 只说「台账不会变」会让人以为手改记录一起丢了：那批待入库/待对账是独立的，
        放弃批次不动它们，得写一句，不然没人敢点 */
-    if(!confirm('放弃这一批导入？\n\n台账数量一条都不会变。\n已经手改的那几条（待入库 / 待对账）照旧保留，不受影响，只是这批没有 SAP 数拿来比了。'))return;
+    if(!confirm('放弃这一批导入？\n\n台账数量一条都不会变。\n已经手改的那几条（待入库 / 待对账）照旧保留，这批的 SAP 数也留一份给它们用，之后还能点「用SAP数」或「结案」。'))return;
+    /* 放弃也要留基准，不然待对账只剩「结案」一个按钮 */
+    rememberSapBase();
     S.pending=null;
     /* 关键：放弃只清内存不够。github 模式下 save() 只是排一个 1.5 秒后的上传，
        本机缓存 LS_KEY 里还压着这批的行；而开机 load() 正是从 LS_KEY 恢复批次的，
@@ -6330,6 +6366,8 @@ function applyDiff(d,keys,wipeGone){
   const __pAt=(S.pending&&S.pending.at)||today();
   /* 记导入的人，不记点应用的人：这两个可能是不同的人，时间戳是导入那一刻的 */
   const __pBy=(S.pending&&S.pending.by)||S.settings.userName||'';
+  /* 清批次之前留一份 SAP 基准：待入库/待对账那几条应用完还得能「用SAP数」 */
+  rememberSapBase();
   S.pending=null;
   diffPartMode=false;   /* 这一批处理完了，下一批默认按「导的就是全部库存」 */
   S.stockAt=__pAt;S.stockBy=__pBy;
@@ -6374,7 +6412,9 @@ function applyDiff(d,keys,wipeGone){
      二是「生成了差异、点应用之前」才被人手改的（nSkipAdj）。只报后一种，
      就会出现「差异页说另有 1 条、应用后说跳过 0」这种前后打架的话 */
   const __holdN=(nSkipAdj||0)+(d.adjHold||0);
-  const __skipMsg=__holdN?('。另有 '+__holdN+' 条你手改过、SAP 还没追上，这批没动它，还挂在「待入库/待对账」区等单子；想按 SAP 的数来得回「导入库存」页把同一批再导一次才拿得到基准，认这个数就点「结案」'):'';
+  /* 这批的 SAP 数已经留了一份给待入库/待对账（rememberSapBase），
+     所以这里不用说「得重新导一次」，直接告诉人进差异页就能按这批的数改 */
+  const __skipMsg=__holdN?('。另有 '+__holdN+' 条你手改过、SAP 还没追上，这批没动它，还挂在「待入库/待对账」区；这批的 SAP 数已经给它留着了，进差异页点「用SAP数」就能改回来，认这个数就点「结案」'):'';
   if(__holdN&&__left>0){
     toast('改了 '+nAdd+' 新增、'+nChg+' 条库存'+(nMeta?'、'+nMeta+' 条资料':'')+'；还有 '+__left+' 条你没勾，这次没动。这批已经结束，要处理得回导入页重新导一次'+__skipMsg,7500);
   }else if(__holdN){
