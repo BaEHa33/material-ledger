@@ -93,6 +93,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid #a8d3e2;outline-offset
 .tbwrap{overflow:auto;border:1px solid var(--line);border-radius:var(--r);max-height:64vh}
 /* ---------- 手机上的待对账 / 待入库卡片（桌面不渲染，走表格） ---------- */
 #adjM{margin-top:10px}
+#adjC{margin-top:10px}
 .acard{border:1px solid var(--line);border-radius:var(--r);padding:11px 12px;margin-bottom:9px;background:var(--panel)}
 .acard.ac-red{border-color:var(--bad);background:#fff7f5}
 .acard .btn{min-height:44px}   /* 手机上卡片里的「改库存 / 删」原来只有 40，指头按不准 */
@@ -4860,7 +4861,7 @@ function adjRowsHtml(){
           '<div class="ac-cell"><div class="ac-k">结案日</div><div class="ac-v" style="font-size:13px">'+esc(String(it.adj.closed||'—'))+'</div></div>'+
           '<div class="ac-cell"><div class="ac-k">当时的SAP数</div><div class="ac-v">'+(it.adj.sap==null?'没记到':fmt(it.adj.sap))+'</div></div>'+
         '</div>'+
-        (it.adj.n?'<div class="ac-note">备注：'+esc(it.adj.n)+'</div>':'')+
+        '<div class="ac-note">'+(it.adj.n?'备注：'+esc(it.adj.n):'（没填备注）')+'</div>'+
         '<div class="ac-btns"><button class="btn" data-adjundo="'+esc(kOf(it))+'">撤销结案</button></div>'+
       '</div>').join('')+'</div>')
     :('<div class="tbwrap"><table class="adjc" style="min-width:660px">'+
